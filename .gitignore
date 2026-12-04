@@ -4,9 +4,12 @@ node_modules/
 # Build output
 dist/
 build/
+coverage/
+.turbo/
 
 # Environment variables
 .env
+.env.local
 
 # Logs
 *.log
@@ -16,6 +19,9 @@ yarn-error.log*
 
 # TypeScript cache
 *.tsbuildinfo
+
+# Raw scratch files
+.raw/tmp/
 
 # System files
 .DS_Store
@@ -27,7 +33,3 @@ Thumbs.db
 # VS Code
 .vscode/
 demo/
-
-# CLI links
-.raunakrc
-

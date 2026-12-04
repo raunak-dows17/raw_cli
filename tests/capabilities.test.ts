@@ -1,0 +1,71 @@
+import os from "node:os";
+import path from "node:path";
+import fs from "fs-extra";
+import { afterEach, describe, expect, it } from "vitest";
+import { planAddCapabilities } from "../src/application/add-capability";
+import { planCreateProject } from "../src/application/create-project";
+import { normalizeBlueprint } from "../src/domain/blueprint";
+import { applyPlan } from "../src/infrastructure/files";
+
+const roots: string[] = [];
+
+async function project(preset: "api" | "monorepo" = "api"): Promise<string> {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "raw-cli-capability-"));
+  roots.push(root);
+  const blueprint = normalizeBlueprint({
+    preset,
+    apiStack: "express",
+    webStack: preset === "monorepo" ? "next" : undefined,
+    database: "postgres",
+  });
+  const plan = planCreateProject({
+    name: "demo",
+    directory: root,
+    blueprint,
+    capabilities: ["rawlib", "tests"],
+    version: "2.0.0",
+  });
+  await applyPlan(plan);
+  return root;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => fs.remove(root)));
+});
+
+describe("planAddCapabilities", () => {
+  it("adds auth routes, middleware, and env schema entries", async () => {
+    const root = await project();
+    const plan = await planAddCapabilities({ directory: root, ids: ["auth"] });
+    const files = new Map(plan.files.map((file) => [file.path, file.content ?? ""]));
+
+    expect(files.has("src/infrastructure/auth.ts")).toBe(true);
+    expect(files.has("src/http/routes/auth.ts")).toBe(true);
+    expect(files.has("src/types/express.d.ts")).toBe(true);
+    expect(files.get("src/config/env.ts")).toContain("AUTH_SECRET");
+    expect(files.get("src/http/app.ts")).toContain('app.use("/api/auth", authRoutes);');
+    expect(files.get("src/http/middleware.ts")).toContain("export async function authenticate");
+  });
+
+  it("resolves dependencies and writes the manifest once", async () => {
+    const root = await project();
+    const plan = await planAddCapabilities({ directory: root, ids: ["rawly"] });
+    const manifest = plan.files.find((file) => file.path === ".raw/project.json");
+
+    expect(manifest?.content).toContain('"rawly"');
+    expect(manifest?.content).toContain('"auth"');
+    expect(manifest?.content).toContain('"rawlib"');
+    expect(plan.files.filter((file) => file.path === ".raw/project.json")).toHaveLength(1);
+  });
+
+  it("prefixes API files and package changes in a monorepo", async () => {
+    const root = await project("monorepo");
+    const plan = await planAddCapabilities({ directory: root, ids: ["auth"] });
+    const paths = plan.files.map((file) => file.path);
+
+    expect(paths).toContain("apps/api/src/infrastructure/auth.ts");
+    expect(paths).toContain("apps/api/src/http/routes/auth.ts");
+    expect(paths).toContain("apps/api/package.json");
+    expect(paths).not.toContain("src/infrastructure/auth.ts");
+  });
+});
