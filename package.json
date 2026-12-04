@@ -1,6 +1,6 @@
 {
   "name": "raw_cli",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "The project compiler for the Raw ecosystem: scaffold, extend, and maintain clean-architecture apps.",
   "type": "module",
   "bin": {
