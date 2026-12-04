@@ -13,6 +13,7 @@ export function addHonoBackend(builder: ProjectBuilder, ctx: BackendContext): vo
   builder.addFile("src/server.ts", honoServer(ctx));
   if (ctx.auth) builder.addFile("src/http/routes/auth.ts", honoAuthRoutes());
   if (ctx.rawly) builder.addFile("src/http/routes/rawly.ts", honoRawlyRoutes());
+  if (ctx.uploads) builder.addFile("src/http/routes/uploads.ts", honoUploadRoutes());
 }
 
 function honoApp(ctx: BackendContext): string {
@@ -26,10 +27,16 @@ function honoApp(ctx: BackendContext): string {
   ];
   if (ctx.auth) imports.push('import { authRoutes } from "./routes/auth.js";');
   if (ctx.rawly) imports.push('import { rawlyRoutes } from "./routes/rawly.js";');
+  if (ctx.uploads) {
+    imports.push('import { serveStatic } from "@hono/node-server/serve-static";');
+    imports.push('import { uploadRoutes } from "./routes/uploads.js";');
+  }
 
   const routes = [
     ctx.auth ? 'app.route("/api/auth", authRoutes);' : "",
     ctx.rawly ? 'app.route("/api/rawly", rawlyRoutes);' : "",
+    ctx.uploads ? 'app.route("/api/uploads", uploadRoutes);' : "",
+    ctx.uploads ? 'app.use("/uploads/*", serveStatic({ root: "./" }));' : "",
     'app.route("/api", featureRoutes);',
   ]
     .filter(Boolean)
@@ -188,6 +195,36 @@ rawlyRoutes.post("/", async (c) => {
     },
   });
   return c.json(snapshot);
+});
+`;
+}
+
+export function honoUploadRoutes(): string {
+  return `import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { Hono } from "hono";
+import { getCookie } from "hono/cookie";
+import { auth } from "../../infrastructure/auth.js";
+import { AppError } from "../../domain/errors.js";
+
+export const uploadRoutes = new Hono();
+
+uploadRoutes.post("/", async (c) => {
+  const token = getCookie(c, "raw_at");
+  if (!token) throw new AppError(401, "UNAUTHORIZED", "Sign in to continue");
+  const verified = await auth.verify({ accessToken: token });
+  if (!verified.ok) throw new AppError(401, "UNAUTHORIZED", verified.error.message);
+
+  const body = await c.req.parseBody();
+  const file = body.file;
+  if (!(file instanceof File)) throw new AppError(400, "NO_FILE", "Expected an image in the file field");
+  if (!file.type.startsWith("image/")) throw new AppError(400, "INVALID_FILE", "Only images are allowed");
+
+  const filename = \`\${randomUUID()}\${path.extname(file.name)}\`;
+  await mkdir("uploads", { recursive: true });
+  await writeFile(path.join("uploads", filename), Buffer.from(await file.arrayBuffer()));
+  return c.json({ id: filename, url: \`/uploads/\${filename}\`, mime: file.type }, 201);
 });
 `;
 }

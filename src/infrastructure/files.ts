@@ -112,7 +112,7 @@ export async function pathExists(filePath: string): Promise<boolean> {
 export async function isEmptyDirectory(dir: string): Promise<boolean> {
   if (!(await fs.pathExists(dir))) return true;
   const entries = await fs.readdir(dir);
-  return entries.filter((entry) => entry !== ".DS_Store").length === 0;
+  return entries.filter((entry) => entry !== ".DS_Store" && entry !== ".git").length === 0;
 }
 
 export async function collectHashes(

@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import type { ProjectManifest } from "../domain/manifest.js";
 import { expressTypes } from "./backend/common.js";
 import { expressAuthRoutes, expressRawlyRoutes } from "./backend/express.js";
-import { fastifyAuthRoutes, fastifyRawlyRoutes } from "./backend/fastify.js";
-import { honoAuthRoutes, honoRawlyRoutes } from "./backend/hono.js";
+import { fastifyAuthRoutes, fastifyRawlyRoutes, fastifyUploadRoutes } from "./backend/fastify.js";
+import { honoAuthRoutes, honoRawlyRoutes, honoUploadRoutes } from "./backend/hono.js";
 import {
   nestAuthController,
   nestAuthGuard,
@@ -11,6 +11,8 @@ import {
   nestAuthService,
   nestRawlyController,
   nestRawlyModule,
+  nestUploadsController,
+  nestUploadsModule,
 } from "./backend/nest.js";
 import type { PackageFragment } from "./builder.js";
 
@@ -227,6 +229,7 @@ describe("health", () => {
 
 function uploadsCapability(manifest: ProjectManifest): CapabilityPlan {
   const stack = manifest.blueprint.apiStack;
+
   if (stack === "express") {
     return {
       files: {
@@ -266,6 +269,36 @@ uploadRoutes.post("/", authenticate, upload.single("file"), (req, res) => {
         dependencies: { multer: "^2.0.2" },
         devDependencies: { "@types/multer": "^2.0.0" },
       },
+      env: {},
+      warnings: [],
+    };
+  }
+
+  if (stack === "fastify") {
+    return {
+      files: { "src/http/routes/uploads.ts": fastifyUploadRoutes() },
+      package: { dependencies: { "@fastify/multipart": "^9.0.0" } },
+      env: {},
+      warnings: [],
+    };
+  }
+
+  if (stack === "hono") {
+    return {
+      files: { "src/http/routes/uploads.ts": honoUploadRoutes() },
+      package: {},
+      env: {},
+      warnings: [],
+    };
+  }
+
+  if (stack === "nest") {
+    return {
+      files: {
+        "src/uploads/uploads.module.ts": nestUploadsModule(),
+        "src/uploads/uploads.controller.ts": nestUploadsController(),
+      },
+      package: { devDependencies: {} },
       env: {},
       warnings: [],
     };

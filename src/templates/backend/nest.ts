@@ -32,6 +32,10 @@ export function addNestBackend(builder: ProjectBuilder, ctx: BackendContext): vo
     builder.addFile("src/rawly/rawly.module.ts", nestRawlyModule());
     builder.addFile("src/rawly/rawly.controller.ts", nestRawlyController());
   }
+  if (ctx.uploads) {
+    builder.addFile("src/uploads/uploads.module.ts", nestUploadsModule());
+    builder.addFile("src/uploads/uploads.controller.ts", nestUploadsController());
+  }
 }
 
 function nestTsconfig(): string {
@@ -94,6 +98,10 @@ function nestAppModule(ctx: BackendContext): string {
   if (ctx.rawly) {
     imports.push('import { RawlyModule } from "./rawly/rawly.module.js";');
     moduleImports.push("RawlyModule");
+  }
+  if (ctx.uploads) {
+    imports.push('import { UploadsModule } from "./uploads/uploads.module.js";');
+    moduleImports.push("UploadsModule");
   }
 
   return `${imports.join("\n")}
@@ -292,6 +300,54 @@ export class RawlyController {
       refreshToken: req.cookies?.raw_rt as string | undefined,
       request: { headers: req.headers, cookies: req.cookies, ip: req.ip },
     });
+  }
+}
+`;
+}
+
+export function nestUploadsModule(): string {
+  return `import { Module } from "@nestjs/common";
+import { UploadsController } from "./uploads.controller.js";
+
+@Module({
+  controllers: [UploadsController],
+})
+export class UploadsModule {}
+`;
+}
+
+export function nestUploadsController(): string {
+  return `import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import {
+  BadRequestException,
+  Controller,
+  Post,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { AuthGuard } from "../auth/auth.guard.js";
+
+type UploadedImage = { originalname: string; mimetype: string; buffer: Buffer };
+
+@Controller("uploads")
+@UseGuards(AuthGuard)
+export class UploadsController {
+  @Post()
+  @UseInterceptors(FileInterceptor("file"))
+  async upload(@UploadedFile() file?: UploadedImage) {
+    if (!file) throw new BadRequestException("Expected an image in the file field");
+    if (!file.mimetype.startsWith("image/")) {
+      throw new BadRequestException("Only images are allowed");
+    }
+
+    const filename = \`\${randomUUID()}\${path.extname(file.originalname)}\`;
+    await mkdir("uploads", { recursive: true });
+    await writeFile(path.join("uploads", filename), file.buffer);
+    return { id: filename, url: \`/uploads/\${filename}\`, mime: file.mimetype };
   }
 }
 `;

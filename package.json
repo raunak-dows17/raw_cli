@@ -4,7 +4,8 @@
   "description": "The project compiler for the Raw ecosystem: scaffold, extend, and maintain clean-architecture apps.",
   "type": "module",
   "bin": {
-    "raw": "./dist/index.js"
+    "raw": "./dist/index.js",
+    "raw_cli": "./dist/index.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

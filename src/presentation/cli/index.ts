@@ -26,6 +26,7 @@ import {
 } from "../../domain/blueprint.js";
 import { CAPABILITIES, resolveCapabilities } from "../../domain/capabilities.js";
 import { parseFields } from "../../domain/fields.js";
+import { toKebab } from "../../domain/naming.js";
 import type { Plan } from "../../domain/plan.js";
 import { applyPlan, isEmptyDirectory } from "../../infrastructure/files.js";
 import {
@@ -102,20 +103,22 @@ async function handleCreate(
   rawName: string | undefined,
   opts: Record<string, unknown>,
 ): Promise<void> {
-  let name = rawName;
+  let requestedName = rawName;
   let preset = (opts.preset as Preset | undefined) ?? "api";
 
-  if (!name) {
+  if (!requestedName) {
     if (!isInteractive() || opts.yes) {
-      throw new Error("Project name is required. Example: raw create my-api --preset api");
+      throw new Error(
+        "Project name is required. Example: raw create my-api --preset api (or raw create ./)",
+      );
     }
     intro("raw create");
-    const answer = await text({ message: "Project name", placeholder: "my-app" });
+    const answer = await text({ message: "Project name", placeholder: "my-app or ./" });
     if (isCancel(answer)) {
       outro("Cancelled");
       return;
     }
-    name = String(answer);
+    requestedName = String(answer);
     const picked = await select({
       message: "Preset",
       options: PRESETS.map((value) => ({ value, label: value })),
@@ -126,6 +129,14 @@ async function handleCreate(
       return;
     }
     preset = picked as Preset;
+  }
+
+  const target = resolveCreateTarget(process.cwd(), requestedName);
+  const name = toKebab(target.name);
+  if (!name) {
+    throw new Error(
+      `Could not derive a project name from "${requestedName}". Use a name like my-app or run inside a named directory.`,
+    );
   }
 
   const blueprint = normalizeBlueprint({
@@ -145,7 +156,7 @@ async function handleCreate(
     .filter(Boolean);
   const resolved = resolveCapabilities(requested, blueprint);
 
-  const directory = path.resolve(process.cwd(), name);
+  const directory = target.directory;
   if (!opts.dryRun && !(await isEmptyDirectory(directory))) {
     if (!opts.force) {
       throw new Error(
@@ -196,7 +207,7 @@ async function handleCreate(
     const multi = blueprint.preset !== "api" && blueprint.preset !== "web";
     const envRoot = multi ? "apps/api/" : "";
     heading("Next steps");
-    bullet(`cd ${name}`);
+    if (!target.inPlace) bullet(`cd ${name}`);
     if (opts.install === false) bullet(`${blueprint.packageManager} install`);
     if (blueprint.apiStack && blueprint.database !== "none") {
       bullet(`cp ${envRoot}.env.example ${envRoot}.env`);
@@ -204,6 +215,28 @@ async function handleCreate(
     bullet("npm run dev");
     bullet("raw doctor");
   }
+}
+
+function resolveCreateTarget(
+  cwd: string,
+  input: string,
+): { name: string; directory: string; inPlace: boolean } {
+  const trimmed = input.trim();
+  if (trimmed === "." || trimmed === "./" || trimmed === ".\\") {
+    return { name: path.basename(cwd) || "app", directory: cwd, inPlace: true };
+  }
+
+  const looksLikePath = trimmed.includes("/") || trimmed.includes("\\") || path.isAbsolute(trimmed);
+  if (looksLikePath) {
+    const directory = path.resolve(cwd, trimmed);
+    return {
+      name: path.basename(directory) || "app",
+      directory,
+      inPlace: directory === cwd,
+    };
+  }
+
+  return { name: trimmed, directory: path.resolve(cwd, trimmed), inPlace: false };
 }
 
 function registerInit(program: Command): void {

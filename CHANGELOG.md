@@ -10,6 +10,10 @@ plan/apply safety, lifecycle commands, and AI/MCP integration.
 ### Added
 
 - `raw create` with `api`, `web`, `fullstack`, `monorepo`, and `saas` presets.
+- `raw create ./` scaffolds into the current working directory and derives the
+  project name from the directory.
+- `npx raw_cli` works without a global install; the package also exposes the
+  `raw_cli` bin alias.
 - Backend stacks: Express, Fastify, Hono, NestJS.
 - Frontend stacks: Next.js, React, Vue, Nuxt, Angular, SvelteKit, Astro.
 - RawLib data layer with PostgreSQL, MongoDB, and SQLite adapter classes.

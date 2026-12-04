@@ -168,7 +168,7 @@ async function patchHttpApp(
   if (!stack) return;
 
   if (stack === "nest") {
-    if (!selected.has("auth") && !selected.has("rawly")) return;
+    if (!selected.has("auth") && !selected.has("rawly") && !selected.has("uploads")) return;
     const relative = base ? `${base}/src/app.module.ts` : "src/app.module.ts";
     const file = path.join(directory, relative);
     if (!(await fs.pathExists(file))) return;
@@ -182,6 +182,13 @@ async function patchHttpApp(
     if (selected.has("rawly") && !content.includes("RawlyModule")) {
       content = appendImport(content, 'import { RawlyModule } from "./rawly/rawly.module.js";');
       modules.push("RawlyModule");
+    }
+    if (selected.has("uploads") && !content.includes("UploadsModule")) {
+      content = appendImport(
+        content,
+        'import { UploadsModule } from "./uploads/uploads.module.js";',
+      );
+      modules.push("UploadsModule");
     }
     if (modules.length === 0) return;
 
@@ -229,11 +236,28 @@ async function patchHttpApp(
     );
   }
 
-  if (selected.has("uploads") && stack === "express" && !content.includes("uploadRoutes")) {
-    content = appendImport(content, 'import { uploadRoutes } from "./routes/uploads.js";');
-    mounts.push('app.use("/api/uploads", uploadRoutes);');
-    if (!content.includes('express.static("uploads")')) {
-      mounts.push('app.use("/uploads", express.static("uploads"));');
+  if (selected.has("uploads") && !content.includes("uploadRoutes")) {
+    if (stack === "express") {
+      content = appendImport(content, 'import { uploadRoutes } from "./routes/uploads.js";');
+      mounts.push('app.use("/api/uploads", uploadRoutes);');
+      if (!content.includes('express.static("uploads")')) {
+        mounts.push('app.use("/uploads", express.static("uploads"));');
+      }
+    } else if (stack === "fastify") {
+      content = appendImport(content, 'import { uploadRoutes } from "./routes/uploads.js";');
+      mounts.push('await app.register(uploadRoutes, { prefix: "/api/uploads" });');
+    } else if (stack === "hono") {
+      content = appendImport(content, 'import { uploadRoutes } from "./routes/uploads.js";');
+      if (!content.includes("@hono/node-server/serve-static")) {
+        content = appendImport(
+          content,
+          'import { serveStatic } from "@hono/node-server/serve-static";',
+        );
+      }
+      mounts.push('app.route("/api/uploads", uploadRoutes);');
+      if (!content.includes('serveStatic({ root: "./" })')) {
+        mounts.push('app.use("/uploads/*", serveStatic({ root: "./" }));');
+      }
     }
   }
 

@@ -188,21 +188,28 @@ export const rawlyRoutes: FastifyPluginAsync = async (app) => {
 `;
 }
 
-function fastifyUploadRoutes(): string {
+export function fastifyUploadRoutes(): string {
   return `import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import type { FastifyPluginAsync } from "fastify";
+import "@fastify/multipart";
+import { auth } from "../../infrastructure/auth.js";
 import { AppError } from "../../domain/errors.js";
 
 export const uploadRoutes: FastifyPluginAsync = async (app) => {
   app.post("/", async (request, reply) => {
     const token = request.cookies.raw_at;
     if (!token) throw new AppError(401, "UNAUTHORIZED", "Sign in to continue");
+    const verified = await auth.verify({ accessToken: token });
+    if (!verified.ok) throw new AppError(401, "UNAUTHORIZED", verified.error.message);
 
     const file = await request.file();
     if (!file) throw new AppError(400, "NO_FILE", "Expected a multipart file field");
+    if (!file.mimetype.startsWith("image/")) {
+      throw new AppError(400, "INVALID_FILE", "Only images are allowed");
+    }
 
     const filename = \`\${randomUUID()}\${path.extname(file.filename)}\`;
     await pipeline(file.file, createWriteStream(\`uploads/\${filename}\`));

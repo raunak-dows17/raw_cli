@@ -9,12 +9,15 @@ import { applyPlan } from "../src/infrastructure/files";
 
 const roots: string[] = [];
 
-async function project(preset: "api" | "monorepo" = "api"): Promise<string> {
+async function project(
+  preset: "api" | "monorepo" = "api",
+  apiStack: "express" | "fastify" | "hono" | "nest" = "express",
+): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "raw-cli-capability-"));
   roots.push(root);
   const blueprint = normalizeBlueprint({
     preset,
-    apiStack: "express",
+    apiStack,
     webStack: preset === "monorepo" ? "next" : undefined,
     database: "postgres",
   });
@@ -67,5 +70,46 @@ describe("planAddCapabilities", () => {
     expect(paths).toContain("apps/api/src/http/routes/auth.ts");
     expect(paths).toContain("apps/api/package.json");
     expect(paths).not.toContain("src/infrastructure/auth.ts");
+  });
+
+  it("wires uploads for express", async () => {
+    const root = await project();
+    const plan = await planAddCapabilities({ directory: root, ids: ["uploads"] });
+    const files = new Map(plan.files.map((file) => [file.path, file.content ?? ""]));
+
+    expect(files.get("src/http/routes/uploads.ts")).toContain("multer");
+    expect(files.get("src/http/app.ts")).toContain('app.use("/api/uploads", uploadRoutes);');
+    expect(files.get("src/http/app.ts")).toContain('express.static("uploads")');
+  });
+
+  it("wires uploads for fastify", async () => {
+    const root = await project("api", "fastify");
+    const plan = await planAddCapabilities({ directory: root, ids: ["uploads"] });
+    const files = new Map(plan.files.map((file) => [file.path, file.content ?? ""]));
+
+    expect(files.get("src/http/routes/uploads.ts")).toContain("@fastify/multipart");
+    expect(files.get("src/http/app.ts")).toContain(
+      'await app.register(uploadRoutes, { prefix: "/api/uploads" });',
+    );
+  });
+
+  it("wires uploads for hono", async () => {
+    const root = await project("api", "hono");
+    const plan = await planAddCapabilities({ directory: root, ids: ["uploads"] });
+    const files = new Map(plan.files.map((file) => [file.path, file.content ?? ""]));
+
+    expect(files.get("src/http/routes/uploads.ts")).toContain("c.req.parseBody()");
+    expect(files.get("src/http/app.ts")).toContain('app.route("/api/uploads", uploadRoutes);');
+    expect(files.get("src/http/app.ts")).toContain('serveStatic({ root: "./" })');
+  });
+
+  it("wires uploads for nest", async () => {
+    const root = await project("api", "nest");
+    const plan = await planAddCapabilities({ directory: root, ids: ["uploads"] });
+    const files = new Map(plan.files.map((file) => [file.path, file.content ?? ""]));
+
+    expect(files.has("src/uploads/uploads.module.ts")).toBe(true);
+    expect(files.get("src/uploads/uploads.controller.ts")).toContain("UploadsController");
+    expect(files.get("src/app.module.ts")).toContain("UploadsModule");
   });
 });

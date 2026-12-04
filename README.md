@@ -5,11 +5,17 @@ JavaScript projects, keeps generated code in sync through a manifest, and adds
 data, auth, AI, and lifecycle features without taking ownership away from you.
 
 ```bash
-npm install -g raw_cli
-raw create my-api --preset api --stack express --db postgres
+npx raw_cli create my-api --preset api --stack express --db postgres
 ```
 
 > Package name: `raw_cli` · Binary: `raw` · Requires Node.js >= 22.
+
+You can also install it globally:
+
+```bash
+npm install -g raw_cli
+raw create my-api --preset api --stack express --db postgres
+```
 
 ## Why raw
 
@@ -35,20 +41,28 @@ raw create my-api --preset api --stack express --db postgres
 ## Quick start
 
 ```bash
-# A single backend API
-raw create my-api --preset api --stack express --db postgres --auth rawlib
+# Scaffold into a new directory
+npx raw_cli create my-api --preset api --stack express --db postgres --auth rawlib
+
+# Scaffold into the current directory
+mkdir my-api && cd my-api
+npx raw_cli create ./ --preset api --stack express --db postgres --auth rawlib
 
 # A single frontend app
-raw create my-web --preset web --stack next
+npx raw_cli create my-web --preset web --stack next
 
 # A fullstack monorepo with npm workspaces and Turborepo
-raw create platform --preset monorepo --api fastify --web next --db postgres
+npx raw_cli create platform --preset monorepo --api fastify --web next --db postgres
 
 cd my-api
 cp .env.example .env
 npm run dev
-raw doctor
+npx raw_cli doctor
 ```
+
+`raw create ./` (or `raw create .`) scaffolds directly into the current working
+directory. The project name is derived from the directory name, and existing
+files are never overwritten unless you pass `--force`.
 
 ## Presets and stacks
 
@@ -75,7 +89,7 @@ Run `raw list` for the live list of presets, stacks, and capabilities.
 ### Create and initialize
 
 ```bash
-raw create [name] [options]
+raw create [name] [options]   # name may be ./ to scaffold in place
 raw init
 ```
 
