@@ -80,7 +80,7 @@ export async function runCli(argv: string[]): Promise<void> {
 function registerCreate(program: Command): void {
   program
     .command("create [name]")
-    .description("Create a new project")
+    .description("Create a new project (use ./ to scaffold into the current directory)")
     .option("--preset <preset>", `Preset: ${PRESETS.join(", ")}`, "api")
     .option("--stack <stack>", "Backend or frontend stack")
     .option("--api <stack>", `Backend stack: ${BACKEND_STACKS.join(", ")}`)
