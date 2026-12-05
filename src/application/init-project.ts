@@ -5,6 +5,7 @@ import type {
   Blueprint,
   Database,
   FrontendStack,
+  Orm,
   Preset,
 } from "../domain/blueprint.js";
 import type { CapabilityId } from "../domain/capabilities.js";
@@ -54,6 +55,7 @@ export async function planInitProject(input: InitProjectInput): Promise<Plan> {
         apiStack: "express",
         webStack: null,
         database: "postgres",
+        orm: "rawlib",
         auth: "none",
         ui: "none",
         language: "ts",
@@ -141,8 +143,11 @@ export function detectFromPackageJson(pkg: PackageJson): DetectedProject {
   const webStack = FRONTENDS.find(([name]) => has(name))?.[1] ?? null;
 
   const database = detectDatabase(deps);
+  const orm = detectOrm(deps, database);
   const capabilities: CapabilityId[] = [];
-  if (database !== "none" || has("raw_lib")) capabilities.push("rawlib");
+  if (orm === "rawlib") capabilities.push("rawlib");
+  if (orm === "prisma") capabilities.push("prisma");
+  if (orm === "drizzle") capabilities.push("drizzle");
   if (has("multer") || has("@fastify/multipart")) capabilities.push("uploads");
   if (has("vitest") || has("jest")) capabilities.push("tests");
 
@@ -156,12 +161,20 @@ export function detectFromPackageJson(pkg: PackageJson): DetectedProject {
       apiStack,
       webStack,
       database,
+      orm,
       auth: "none",
       ui: "none",
       language: "ts",
       packageManager,
     },
   };
+}
+
+function detectOrm(deps: Record<string, string>, database: Database): Orm {
+  if (database === "none") return "none";
+  if (deps["@prisma/client"] || deps.prisma) return "prisma";
+  if (deps["drizzle-orm"] || deps["drizzle-kit"]) return "drizzle";
+  return "rawlib";
 }
 
 function detectDatabase(deps: Record<string, string>): Database {

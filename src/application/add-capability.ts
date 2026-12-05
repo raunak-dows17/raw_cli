@@ -12,13 +12,22 @@ import {
 } from "../infrastructure/package-json.js";
 import type { PackageFragment } from "../templates/builder.js";
 import { buildCapability } from "../templates/capabilities.js";
+import { applyLanguageToPlan, resolveSourcePath } from "./language.js";
 
 export type AddCapabilitiesInput = {
   directory: string;
   ids: string[];
 };
 
-const API_CAPABILITIES = new Set(["rawlib", "auth", "rawly", "uploads", "tests"]);
+const API_CAPABILITIES = new Set([
+  "rawlib",
+  "prisma",
+  "drizzle",
+  "auth",
+  "rawly",
+  "uploads",
+  "tests",
+]);
 
 export async function planAddCapabilities(input: AddCapabilitiesInput): Promise<Plan> {
   const manifest = await requireManifest(input.directory);
@@ -28,8 +37,9 @@ export async function planAddCapabilities(input: AddCapabilitiesInput): Promise<
   const env: Record<string, string> = {};
   const warnings: string[] = [];
   const apiBase = normalizeBase(manifest.paths.api);
+  let ormChange: "rawlib" | "prisma" | "drizzle" | undefined;
 
-  for (const rawId of input.ids) {
+  for (const rawId of expandIds(input.ids)) {
     const id = rawId.trim();
     if (!id) continue;
     const capability = capabilityById(id);
@@ -40,6 +50,9 @@ export async function planAddCapabilities(input: AddCapabilitiesInput): Promise<
     if (selected.has(capability.id)) {
       warnings.push(`Capability "${capability.id}" is already installed`);
       continue;
+    }
+    if (capability.id === "rawlib" || capability.id === "prisma" || capability.id === "drizzle") {
+      ormChange = capability.id;
     }
 
     const install = (target: CapabilityId): void => {
@@ -72,6 +85,7 @@ export async function planAddCapabilities(input: AddCapabilitiesInput): Promise<
     input.directory,
     apiBase,
     manifest.blueprint.apiStack,
+    manifest.blueprint.language,
     selected,
     changes,
     warnings,
@@ -82,6 +96,7 @@ export async function planAddCapabilities(input: AddCapabilitiesInput): Promise<
       input.directory,
       apiBase,
       manifest.blueprint.apiStack,
+      manifest.blueprint.language,
       changes,
     );
   }
@@ -95,7 +110,7 @@ export async function planAddCapabilities(input: AddCapabilitiesInput): Promise<
       changes,
     );
     const envSchemaPath = apiBase ? `${apiBase}/src/config/env.ts` : "src/config/env.ts";
-    await patchEnvSchema(input.directory, envSchemaPath, env, changes);
+    await patchEnvSchema(input.directory, envSchemaPath, env, manifest.blueprint.language, changes);
   }
 
   for (const [packagePath, fragment] of packageChanges) {
@@ -105,6 +120,7 @@ export async function planAddCapabilities(input: AddCapabilitiesInput): Promise<
   const updatedManifest = {
     ...manifest,
     capabilities: [...selected].sort(),
+    blueprint: ormChange ? { ...manifest.blueprint, orm: ormChange } : manifest.blueprint,
   };
 
   changes.push({
@@ -120,22 +136,27 @@ export async function planAddCapabilities(input: AddCapabilitiesInput): Promise<
     }
   }
 
-  return {
-    root: input.directory,
-    files: changes,
-    commands: [],
-    warnings: warnings.map((message) => ({ code: "CAPABILITY_WARNING", message })),
-  };
+  return applyLanguageToPlan(
+    {
+      root: input.directory,
+      files: changes,
+      commands: [],
+      warnings: warnings.map((message) => ({ code: "CAPABILITY_WARNING", message })),
+    },
+    manifest.blueprint.language,
+  );
 }
 
 async function ensureExpressAuthMiddleware(
   directory: string,
   base: string,
   stack: string | null,
+  language: "ts" | "js",
   changes: Plan["files"],
 ): Promise<void> {
   if (stack !== "express") return;
-  const relative = base ? `${base}/src/http/middleware.ts` : "src/http/middleware.ts";
+  const templatePath = base ? `${base}/src/http/middleware.ts` : "src/http/middleware.ts";
+  const relative = await resolveSourcePath(directory, templatePath, language);
   const file = path.join(directory, relative);
   if (!(await fs.pathExists(file))) return;
 
@@ -143,9 +164,22 @@ async function ensureExpressAuthMiddleware(
   if (content.includes("export async function authenticate")) return;
 
   content = appendImport(content, 'import { auth } from "../infrastructure/auth.js";');
-  content = `${content.trimEnd()}
-
-export async function authenticate(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  const handler =
+    language === "js"
+      ? `export async function authenticate(req, _res, next) {
+  const token = req.cookies?.raw_at;
+  if (!token) return next(new AppError(401, "UNAUTHORIZED", "Sign in to continue"));
+  const result = await auth.verify({ accessToken: token });
+  if (!result.ok) return next(new AppError(401, "UNAUTHORIZED", result.error.message));
+  req.user = result.data.user;
+  next();
+}
+`
+      : `export async function authenticate(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
   const token = req.cookies?.raw_at as string | undefined;
   if (!token) return next(new AppError(401, "UNAUTHORIZED", "Sign in to continue"));
   const result = await auth.verify({ accessToken: token });
@@ -154,6 +188,9 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   next();
 }
 `;
+  content = `${content.trimEnd()}
+
+${handler}`;
   changes.push({ path: relative, action: "update", content });
 }
 
@@ -161,6 +198,7 @@ async function patchHttpApp(
   directory: string,
   base: string,
   stack: string | null,
+  language: "ts" | "js",
   selected: Set<CapabilityId>,
   changes: Plan["files"],
   warnings: string[],
@@ -169,7 +207,8 @@ async function patchHttpApp(
 
   if (stack === "nest") {
     if (!selected.has("auth") && !selected.has("rawly") && !selected.has("uploads")) return;
-    const relative = base ? `${base}/src/app.module.ts` : "src/app.module.ts";
+    const templatePath = base ? `${base}/src/app.module.ts` : "src/app.module.ts";
+    const relative = await resolveSourcePath(directory, templatePath, language);
     const file = path.join(directory, relative);
     if (!(await fs.pathExists(file))) return;
 
@@ -207,7 +246,8 @@ async function patchHttpApp(
     return;
   }
 
-  const relative = base ? `${base}/src/http/app.ts` : "src/http/app.ts";
+  const templatePath = base ? `${base}/src/http/app.ts` : "src/http/app.ts";
+  const relative = await resolveSourcePath(directory, templatePath, language);
   const file = path.join(directory, relative);
   if (!(await fs.pathExists(file))) return;
 
@@ -281,12 +321,21 @@ function normalizeBase(value: string | undefined): string {
   return !value || value === "." ? "" : value.replace(/\/+$/, "");
 }
 
+function expandIds(ids: string[]): string[] {
+  return ids
+    .flatMap((value) => value.split(","))
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
 function capabilityPath(filePath: string, base: string): string {
   if (!base) return filePath;
   if (
     filePath.startsWith("src/") ||
     filePath.startsWith("tests/") ||
-    filePath === "vitest.config.ts"
+    filePath.startsWith("prisma/") ||
+    filePath === "vitest.config.ts" ||
+    filePath === "drizzle.config.ts"
   ) {
     return `${base}/${filePath}`;
   }
@@ -310,10 +359,12 @@ function escapeDefault(value: string): string {
 
 async function patchEnvSchema(
   directory: string,
-  relative: string,
+  templatePath: string,
   values: Record<string, string>,
+  language: "ts" | "js",
   changes: Array<{ path: string; action: "create" | "update" | "delete"; content?: string }>,
 ): Promise<void> {
+  const relative = await resolveSourcePath(directory, templatePath, language);
   const file = path.join(directory, relative);
   if (!(await fs.pathExists(file))) return;
   const existing = await fs.readFile(file, "utf8");

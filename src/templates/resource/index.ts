@@ -1,7 +1,7 @@
 import type { Blueprint } from "../../domain/blueprint.js";
 import type { CapabilityId } from "../../domain/capabilities.js";
 import { type FieldSpec, tsType, zodSchema } from "../../domain/fields.js";
-import { resourceNames } from "../../domain/naming.js";
+import { resourceNames, toPascal, toSnake } from "../../domain/naming.js";
 
 export type GenerateResourceInput = {
   name: string;
@@ -16,6 +16,14 @@ export type GenerateResourceResult = {
   files: Record<string, string>;
   frontendFiles: Record<string, string>;
   warnings: string[];
+  schema?: SchemaContribution;
+};
+
+export type SchemaContribution = {
+  path: string;
+  marker: string;
+  content: string;
+  importLine?: string;
 };
 
 export function buildResource(input: GenerateResourceInput): GenerateResourceResult {
@@ -47,25 +55,54 @@ export function buildResource(input: GenerateResourceInput): GenerateResourceRes
     names,
     "delete",
   );
-  files[`src/infrastructure/repositories/raw-${names.kebab}-repository.ts`] = rawRepository(
-    names,
-    fields,
-  );
+
+  const orm = input.blueprint.orm;
+  if (orm === "prisma") {
+    files[`src/infrastructure/repositories/prisma-${names.kebab}-repository.ts`] = prismaRepository(
+      names,
+      fields,
+      input.blueprint.database,
+    );
+  } else if (orm === "drizzle") {
+    files[`src/infrastructure/repositories/drizzle-${names.kebab}-repository.ts`] =
+      drizzleRepository(names, fields, input.blueprint.database);
+  } else {
+    files[`src/infrastructure/repositories/raw-${names.kebab}-repository.ts`] = rawRepository(
+      names,
+      fields,
+    );
+  }
+
+  let schema: SchemaContribution | undefined;
+  if (orm === "prisma") {
+    schema = {
+      path: "prisma/schema.prisma",
+      marker: "// raw:models",
+      content: prismaModel(names, fields),
+    };
+  } else if (orm === "drizzle") {
+    schema = {
+      path: "src/infrastructure/schema.ts",
+      marker: "// raw:tables",
+      content: drizzleTable(names, fields, input.blueprint.database),
+      importLine: drizzleSchemaImport(input.blueprint.database),
+    };
+  }
 
   const stack = input.blueprint.apiStack;
   if (stack === "fastify") {
-    files[`src/http/routes/${names.kebabPlural}.ts`] = fastifyRoutes(names, fields);
+    files[`src/http/routes/${names.kebabPlural}.ts`] = fastifyRoutes(names, fields, orm);
   } else if (stack === "hono") {
-    files[`src/http/routes/${names.kebabPlural}.ts`] = honoRoutes(names, fields);
+    files[`src/http/routes/${names.kebabPlural}.ts`] = honoRoutes(names, fields, orm);
   } else if (stack === "nest") {
     files[`src/${names.kebabPlural}/${names.kebabPlural}.module.ts`] = nestModule(names);
     files[`src/${names.kebabPlural}/${names.kebabPlural}.controller.ts`] = nestController(
       names,
       fields,
     );
-    files[`src/${names.kebabPlural}/${names.kebabPlural}.service.ts`] = nestService(names);
+    files[`src/${names.kebabPlural}/${names.kebabPlural}.service.ts`] = nestService(names, orm);
   } else {
-    files[`src/http/routes/${names.kebabPlural}.ts`] = expressRoutes(names, fields);
+    files[`src/http/routes/${names.kebabPlural}.ts`] = expressRoutes(names, fields, orm);
   }
 
   if (input.withTests) {
@@ -77,7 +114,7 @@ export function buildResource(input: GenerateResourceInput): GenerateResourceRes
       ? frontendResource(names, fields, input.blueprint)
       : {};
 
-  return { files, frontendFiles, warnings };
+  return { files, frontendFiles, warnings, ...(schema ? { schema } : {}) };
 }
 
 type Names = ReturnType<typeof resourceNames>;
@@ -310,11 +347,391 @@ function whereClause(field: FieldSpec | undefined): string {
   return `query.search ? { ${field.name}: { contains: query.search } } : undefined`;
 }
 
-function repositoryWiring(names: Names): string {
+type DatabaseKind = "postgres" | "mongo" | "sqlite" | "none";
+
+function recordMapper(names: Names, fields: FieldSpec[]): string {
+  const dateFields = fields.filter((field) => field.type === "date");
+  const typeLines = dateFields.map((field) => `  ${field.name}: Date | string;`).join("\n");
+  const valueLines = dateFields
+    .map((field) =>
+      field.optional
+        ? `    ${field.name}: item.${field.name} ? new Date(item.${field.name}).toISOString() : undefined,`
+        : `    ${field.name}: new Date(item.${field.name}).toISOString(),`,
+    )
+    .join("\n");
+
+  return `type RecordWithDates = ${names.pascal} & {
+  createdAt: Date | string;
+  updatedAt: Date | string;${typeLines ? `\n${typeLines}` : ""}
+};
+
+function toEntity(record: unknown): ${names.pascal} {
+  const item = record as RecordWithDates;
+  return {
+    ...item,
+    createdAt: new Date(item.createdAt).toISOString(),
+    updatedAt: new Date(item.updatedAt).toISOString(),${valueLines ? `\n${valueLines}` : ""}
+  };
+}`;
+}
+
+function prismaRepository(names: Names, fields: FieldSpec[], database: DatabaseKind): string {
+  const searchable = searchableField(fields);
+  const insensitive = database === "postgres" || database === "mongo";
+  const where = searchable
+    ? `const where = query.search
+      ? { ${searchable.name}: { contains: query.search${insensitive ? ', mode: "insensitive" as const' : ""} } }
+      : {};`
+    : "const where = {};";
+
+  return `import { Prisma, type PrismaClient } from "@prisma/client";
+import type { ${names.pascal} } from "../../domain/entities/${names.kebab}.js";
+import type {
+  Create${names.pascal}Input,
+  ${names.pascal}Page,
+  ${names.pascal}Repository,
+  List${names.pascalPlural}Query,
+  Update${names.pascal}Input,
+} from "../../domain/repositories/${names.kebab}-repository.js";
+
+${recordMapper(names, fields)}
+
+export class Prisma${names.pascal}Repository implements ${names.pascal}Repository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  async create(input: Create${names.pascal}Input): Promise<${names.pascal}> {
+    const record = await this.prisma.${names.camel}.create({
+      data: input as Prisma.${names.pascal}UncheckedCreateInput,
+    });
+    return toEntity(record);
+  }
+
+  async findById(id: string): Promise<${names.pascal} | undefined> {
+    const record = await this.prisma.${names.camel}.findUnique({ where: { id } });
+    return record ? toEntity(record) : undefined;
+  }
+
+  async list(query: List${names.pascalPlural}Query = {}): Promise<${names.pascal}Page> {
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const offset = Math.max(query.offset ?? 0, 0);
+    ${where}
+
+    const [records, total] = await this.prisma.$transaction([
+      this.prisma.${names.camel}.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        skip: offset,
+      }),
+      this.prisma.${names.camel}.count({ where }),
+    ]);
+
+    return { items: records.map(toEntity), total };
+  }
+
+  async update(
+    id: string,
+    input: Update${names.pascal}Input,
+  ): Promise<${names.pascal} | undefined> {
+    try {
+      const record = await this.prisma.${names.camel}.update({
+        where: { id },
+        data: input as Prisma.${names.pascal}UncheckedUpdateInput,
+      });
+      return toEntity(record);
+    } catch (error) {
+      if (isRecordNotFound(error)) return undefined;
+      throw error;
+    }
+  }
+
+  async delete(id: string): Promise<boolean> {
+    try {
+      await this.prisma.${names.camel}.delete({ where: { id } });
+      return true;
+    } catch (error) {
+      if (isRecordNotFound(error)) return false;
+      throw error;
+    }
+  }
+}
+
+function isRecordNotFound(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025";
+}
+`;
+}
+
+function drizzleRepository(names: Names, fields: FieldSpec[], database: DatabaseKind): string {
+  const postgres = database === "postgres";
+  const searchable = searchableField(fields);
+  const imports = postgres
+    ? `import { count, desc, eq, ilike } from "drizzle-orm";`
+    : `import { count, desc, eq, like } from "drizzle-orm";`;
+  const where = searchable
+    ? `const where = query.search
+      ? ${postgres ? "ilike" : "like"}(${names.camelPlural}.${searchable.name}, \`%\${query.search}%\`)
+      : undefined;`
+    : "const where = undefined;";
+
+  const dateFields = fields.filter((field) => field.type === "date");
+  const dateMapper = `function toRecordInput(input: Create${names.pascal}Input | Update${names.pascal}Input) {
+  return {
+    ...input,${
+      dateFields.length > 0
+        ? `\n${dateFields
+            .map(
+              (field) =>
+                `    ${field.name}: input.${field.name} ? new Date(input.${field.name}) : undefined,`,
+            )
+            .join("\n")}`
+        : ""
+    }
+  };
+}
+
+`;
+
+  return `import { randomUUID } from "node:crypto";
+${imports}
+import { db as database } from "../drizzle.js";
+import { ${names.camelPlural} } from "../schema.js";
+import type { ${names.pascal} } from "../../domain/entities/${names.kebab}.js";
+import type {
+  Create${names.pascal}Input,
+  ${names.pascal}Page,
+  ${names.pascal}Repository,
+  List${names.pascalPlural}Query,
+  Update${names.pascal}Input,
+} from "../../domain/repositories/${names.kebab}-repository.js";
+
+${recordMapper(names, fields)}
+
+${dateMapper}export class Drizzle${names.pascal}Repository implements ${names.pascal}Repository {
+  constructor(private readonly db: typeof database) {}
+
+  async create(input: Create${names.pascal}Input): Promise<${names.pascal}> {
+    const now = new Date();
+    const [record] = await this.db
+      .insert(${names.camelPlural})
+      .values({
+        id: randomUUID(),
+        ...toRecordInput(input),
+        createdAt: now,
+        updatedAt: now,
+      } as typeof ${names.camelPlural}.$inferInsert)
+      .returning();
+    return toEntity(record);
+  }
+
+  async findById(id: string): Promise<${names.pascal} | undefined> {
+    const [record] = await this.db
+      .select()
+      .from(${names.camelPlural})
+      .where(eq(${names.camelPlural}.id, id))
+      .limit(1);
+    return record ? toEntity(record) : undefined;
+  }
+
+  async list(query: List${names.pascalPlural}Query = {}): Promise<${names.pascal}Page> {
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
+    const offset = Math.max(query.offset ?? 0, 0);
+    ${where}
+
+    const [records, totalRows] = await Promise.all([
+      this.db
+        .select()
+        .from(${names.camelPlural})
+        .where(where)
+        .orderBy(desc(${names.camelPlural}.createdAt))
+        .limit(limit)
+        .offset(offset),
+      this.db.select({ value: count() }).from(${names.camelPlural}).where(where),
+    ]);
+
+    return { items: records.map(toEntity), total: Number(totalRows[0]?.value ?? 0) };
+  }
+
+  async update(
+    id: string,
+    input: Update${names.pascal}Input,
+  ): Promise<${names.pascal} | undefined> {
+    const [record] = await this.db
+      .update(${names.camelPlural})
+      .set({ ...toRecordInput(input), updatedAt: new Date() })
+      .where(eq(${names.camelPlural}.id, id))
+      .returning();
+    return record ? toEntity(record) : undefined;
+  }
+
+  async delete(id: string): Promise<boolean> {
+    const [record] = await this.db
+      .delete(${names.camelPlural})
+      .where(eq(${names.camelPlural}.id, id))
+      .returning({ id: ${names.camelPlural}.id });
+    return Boolean(record);
+  }
+}
+`;
+}
+
+function prismaModel(names: Names, fields: FieldSpec[]): string {
+  const enums: string[] = [];
+  const lines = fields.map((field) => {
+    let type: string;
+    switch (field.type) {
+      case "int":
+        type = "Int";
+        break;
+      case "number":
+        type = "Float";
+        break;
+      case "boolean":
+        type = "Boolean";
+        break;
+      case "date":
+        type = "DateTime";
+        break;
+      case "json":
+        type = "Json";
+        break;
+      case "enum": {
+        const enumName = `${names.pascal}${toPascal(field.name)}`;
+        enums.push(
+          `enum ${enumName} {\n${(field.values ?? [])
+            .map((value) => `  ${prismaEnumValue(value)}`)
+            .join("\n")}\n}`,
+        );
+        type = enumName;
+        break;
+      }
+      default:
+        type = "String";
+        break;
+    }
+
+    const suffix = `${field.optional ? "?" : ""}${field.unique ? " @unique" : ""}`;
+    return `  ${field.name} ${type}${suffix}`;
+  });
+
+  const blocks = [
+    ...enums,
+    `model ${names.pascal} {
+  id String @id @default(cuid())
+${lines.join("\n")}
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}`,
+  ];
+  return `${blocks.join("\n\n")}\n`;
+}
+
+function prismaEnumValue(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9_]/g, "_");
+  return /^[A-Za-z_]/.test(cleaned) ? cleaned : `_${cleaned}`;
+}
+
+function drizzleTable(names: Names, fields: FieldSpec[], database: DatabaseKind): string {
+  const postgres = database === "postgres";
+  const columns = fields.map((field) => {
+    const column = toSnake(field.name);
+    let builder: string;
+
+    if (postgres) {
+      switch (field.type) {
+        case "int":
+          builder = `integer("${column}")`;
+          break;
+        case "number":
+          builder = `doublePrecision("${column}")`;
+          break;
+        case "boolean":
+          builder = `boolean("${column}")`;
+          break;
+        case "date":
+          builder = `timestamp("${column}", { withTimezone: true })`;
+          break;
+        case "json":
+          builder = `jsonb("${column}")`;
+          break;
+        case "uuid":
+          builder = `uuid("${column}")`;
+          break;
+        default:
+          builder = `text("${column}")`;
+          break;
+      }
+    } else {
+      switch (field.type) {
+        case "int":
+          builder = `integer("${column}")`;
+          break;
+        case "number":
+          builder = `real("${column}")`;
+          break;
+        case "boolean":
+          builder = `integer("${column}", { mode: "boolean" })`;
+          break;
+        case "date":
+          builder = `integer("${column}", { mode: "timestamp_ms" })`;
+          break;
+        case "json":
+          builder = `text("${column}", { mode: "json" })`;
+          break;
+        default:
+          builder = `text("${column}")`;
+          break;
+      }
+    }
+
+    if (!field.optional) builder += ".notNull()";
+    if (field.unique) builder += ".unique()";
+    return `  ${field.name}: ${builder},`;
+  });
+
+  const idColumn = postgres ? 'uuid("id").primaryKey().defaultRandom()' : 'text("id").primaryKey()';
+  const createdAt = postgres
+    ? 'timestamp("created_at", { withTimezone: true }).notNull().$defaultFn(() => new Date())'
+    : 'integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date())';
+  const updatedAt = postgres
+    ? 'timestamp("updated_at", { withTimezone: true }).notNull().$defaultFn(() => new Date())'
+    : 'integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date())';
+
+  return `export const ${names.camelPlural} = ${postgres ? "pgTable" : "sqliteTable"}("${names.table}", {
+  id: ${idColumn},
+${columns.join("\n")}
+  createdAt: ${createdAt},
+  updatedAt: ${updatedAt},
+});
+`;
+}
+
+function drizzleSchemaImport(database: DatabaseKind): string {
+  return database === "postgres"
+    ? 'import { boolean, doublePrecision, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";'
+    : 'import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";';
+}
+
+function repositoryImport(names: Names, orm: string, prefix = "../../"): string {
+  if (orm === "prisma") {
+    return `import { prisma } from "${prefix}infrastructure/prisma.js";
+import { Prisma${names.pascal}Repository } from "${prefix}infrastructure/repositories/prisma-${names.kebab}-repository.js";`;
+  }
+  if (orm === "drizzle") {
+    return `import { db } from "${prefix}infrastructure/drizzle.js";
+import { Drizzle${names.pascal}Repository } from "${prefix}infrastructure/repositories/drizzle-${names.kebab}-repository.js";`;
+  }
+  return `import { db } from "${prefix}infrastructure/db.js";
+import { Raw${names.pascal}Repository } from "${prefix}infrastructure/repositories/raw-${names.kebab}-repository.js";`;
+}
+
+function repositoryWiring(names: Names, orm: string): string {
+  if (orm === "prisma") return `const repository = new Prisma${names.pascal}Repository(prisma);`;
+  if (orm === "drizzle") return `const repository = new Drizzle${names.pascal}Repository(db);`;
   return `const repository = new Raw${names.pascal}Repository(db);`;
 }
 
-function routeImports(names: Names): string {
+function routeImports(names: Names, orm: string): string {
   return `import { create${names.pascal}Schema, update${names.pascal}Schema } from "../../application/dto/${names.kebab}.js";
 import { Create${names.pascal} } from "../../application/use-cases/${names.kebabPlural}/create-${names.kebab}.js";
 import { Delete${names.pascal} } from "../../application/use-cases/${names.kebabPlural}/delete-${names.kebab}.js";
@@ -322,13 +739,12 @@ import { Get${names.pascal} } from "../../application/use-cases/${names.kebabPlu
 import { List${names.pascalPlural} } from "../../application/use-cases/${names.kebabPlural}/list-${names.kebabPlural}.js";
 import { Update${names.pascal} } from "../../application/use-cases/${names.kebabPlural}/update-${names.kebab}.js";
 import { AppError } from "../../domain/errors.js";
-import { db } from "../../infrastructure/db.js";
-import { Raw${names.pascal}Repository } from "../../infrastructure/repositories/raw-${names.kebab}-repository.js";
+${repositoryImport(names, orm)}
 `;
 }
 
-function handlerBody(names: Names): string {
-  return `${repositoryWiring(names)}
+function handlerBody(names: Names, orm: string): string {
+  return `${repositoryWiring(names, orm)}
 const create${names.pascal} = new Create${names.pascal}(repository);
 const list${names.pascalPlural} = new List${names.pascalPlural}(repository);
 const get${names.pascal} = new Get${names.pascal}(repository);
@@ -336,11 +752,11 @@ const update${names.pascal} = new Update${names.pascal}(repository);
 const delete${names.pascal} = new Delete${names.pascal}(repository);`;
 }
 
-function expressRoutes(names: Names, _fields: FieldSpec[]): string {
-  return `${routeImports(names)}
+function expressRoutes(names: Names, _fields: FieldSpec[], orm: string): string {
+  return `${routeImports(names, orm)}
 import { Router } from "express";
 
-${handlerBody(names)}
+${handlerBody(names, orm)}
 
 export const ${names.camelPlural}Routes = Router();
 
@@ -397,11 +813,11 @@ ${names.camelPlural}Routes.delete("/:id", async (req, res, next) => {
 `;
 }
 
-function fastifyRoutes(names: Names, _fields: FieldSpec[]): string {
-  return `${routeImports(names)}
+function fastifyRoutes(names: Names, _fields: FieldSpec[], orm: string): string {
+  return `${routeImports(names, orm)}
 import type { FastifyPluginAsync } from "fastify";
 
-${handlerBody(names)}
+${handlerBody(names, orm)}
 
 export const ${names.camelPlural}Routes: FastifyPluginAsync = async (app) => {
   app.get("/", async (request) => {
@@ -444,11 +860,11 @@ export const ${names.camelPlural}Routes: FastifyPluginAsync = async (app) => {
 `;
 }
 
-function honoRoutes(names: Names, _fields: FieldSpec[]): string {
-  return `${routeImports(names)}
+function honoRoutes(names: Names, _fields: FieldSpec[], orm: string): string {
+  return `${routeImports(names, orm)}
 import { Hono } from "hono";
 
-${handlerBody(names)}
+${handlerBody(names, orm)}
 
 export const ${names.camelPlural}Routes = new Hono();
 
@@ -502,10 +918,9 @@ export class ${names.pascalPlural}Module {}
 `;
 }
 
-function nestService(names: Names): string {
+function nestService(names: Names, orm: string): string {
   return `import { Injectable, NotFoundException } from "@nestjs/common";
-import { db } from "../infrastructure/db.js";
-import { Raw${names.pascal}Repository } from "../infrastructure/repositories/raw-${names.kebab}-repository.js";
+${repositoryImport(names, orm, "../")}
 import { Create${names.pascal} } from "../application/use-cases/${names.kebabPlural}/create-${names.kebab}.js";
 import { Delete${names.pascal} } from "../application/use-cases/${names.kebabPlural}/delete-${names.kebab}.js";
 import { Get${names.pascal} } from "../application/use-cases/${names.kebabPlural}/get-${names.kebab}.js";
@@ -514,7 +929,7 @@ import { Update${names.pascal} } from "../application/use-cases/${names.kebabPlu
 
 @Injectable()
 export class ${names.pascalPlural}Service {
-  private readonly repository = new Raw${names.pascal}Repository(db);
+  private readonly repository = ${repositoryWiring(names, orm).replace("const repository = ", "")};
   private readonly create${names.pascal} = new Create${names.pascal}(this.repository);
   private readonly list${names.pascalPlural} = new List${names.pascalPlural}(this.repository);
   private readonly get${names.pascal} = new Get${names.pascal}(this.repository);

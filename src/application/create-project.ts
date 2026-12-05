@@ -4,6 +4,7 @@ import type { CapabilityId } from "../domain/capabilities.js";
 import { createManifest } from "../domain/manifest.js";
 import type { Plan } from "../domain/plan.js";
 import { buildProject } from "../templates/project.js";
+import { applyLanguageToPlan } from "./language.js";
 
 export type CreateProjectInput = {
   name: string;
@@ -20,6 +21,11 @@ export function planCreateProject(input: CreateProjectInput): Plan {
     blueprint: input.blueprint,
     capabilities: input.capabilities,
   });
+
+  // Templates are TypeScript-authored. Strip types for --language js before
+  // the plan is written so every generated file exists in the chosen language.
+  const languagePlan = applyLanguageToPlan(plan, input.blueprint.language);
+  plan.files = languagePlan.files;
 
   const multi = input.blueprint.preset !== "api" && input.blueprint.preset !== "web";
   const paths = multi

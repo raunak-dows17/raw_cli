@@ -3,9 +3,10 @@ import fs from "fs-extra";
 import type { FieldSpec } from "../domain/fields.js";
 import { resourceNames } from "../domain/naming.js";
 import type { Plan } from "../domain/plan.js";
-import { insertBeforeMarker } from "../infrastructure/code-editor.js";
+import { insertBeforeMarker, mergeNamedImport } from "../infrastructure/code-editor.js";
 import { requireManifest } from "../infrastructure/manifest-store.js";
 import { buildResource } from "../templates/resource/index.js";
+import { applyLanguageToPlan, resolveSourcePath } from "./language.js";
 
 export type GenerateResourceInput = {
   directory: string;
@@ -53,11 +54,42 @@ export async function planGenerateResource(input: GenerateResourceInput): Promis
     input.directory,
     manifest.blueprint.apiStack,
     names,
+    manifest.blueprint.language,
     apiBase,
   );
   if (registry) {
     if (registry.warning) warnings.push({ code: "GENERATE_WARNING", message: registry.warning });
     if (registry.change) changes.push(registry.change);
+  }
+
+  if (result.schema) {
+    const templatePath = apiBase ? `${apiBase}/${result.schema.path}` : result.schema.path;
+    const relative = await resolveSourcePath(
+      input.directory,
+      templatePath,
+      manifest.blueprint.language,
+    );
+    const file = path.join(input.directory, relative);
+    if (!(await fs.pathExists(file))) {
+      warnings.push({
+        code: "GENERATE_WARNING",
+        message: `${relative} was not found; add the ${manifest.blueprint.orm} model manually`,
+      });
+    } else {
+      let content = await fs.readFile(file, "utf8");
+      if (result.schema.importLine) {
+        content = mergeNamedImport(content, result.schema.importLine).content;
+      }
+      const updated = insertBeforeMarker(content, result.schema.marker, result.schema.content);
+      if (!updated.changed) {
+        warnings.push({
+          code: "GENERATE_WARNING",
+          message: `${relative} has no ${result.schema.marker} marker; add the model manually`,
+        });
+      } else if (updated.content !== (await fs.readFile(file, "utf8"))) {
+        changes.push({ path: relative, action: "update", content: updated.content });
+      }
+    }
   }
 
   const updatedManifest = {
@@ -77,7 +109,10 @@ export async function planGenerateResource(input: GenerateResourceInput): Promis
     });
   }
 
-  return { root: input.directory, files: changes, commands: [], warnings };
+  return applyLanguageToPlan(
+    { root: input.directory, files: changes, commands: [], warnings },
+    manifest.blueprint.language,
+  );
 }
 
 type Names = ReturnType<typeof resourceNames>;
@@ -97,10 +132,12 @@ async function patchRegistry(
   directory: string,
   stack: string | null,
   names: Names,
+  language: "ts" | "js",
   base = "",
 ): Promise<{ change?: Plan["files"][number]; warning?: string } | undefined> {
   if (stack === "express" || stack === "fastify" || stack === "hono") {
-    const relative = base ? `${base}/src/features/index.ts` : "src/features/index.ts";
+    const templatePath = base ? `${base}/src/features/index.ts` : "src/features/index.ts";
+    const relative = await resolveSourcePath(directory, templatePath, language);
     const file = path.join(directory, relative);
     if (!(await fs.pathExists(file))) {
       return { warning: `${relative} was not found; register the routes manually` };
@@ -127,7 +164,8 @@ async function patchRegistry(
   }
 
   if (stack === "nest") {
-    const relative = base ? `${base}/src/app.module.ts` : "src/app.module.ts";
+    const templatePath = base ? `${base}/src/app.module.ts` : "src/app.module.ts";
+    const relative = await resolveSourcePath(directory, templatePath, language);
     const file = path.join(directory, relative);
     if (!(await fs.pathExists(file))) {
       return { warning: `${relative} was not found; register the module manually` };

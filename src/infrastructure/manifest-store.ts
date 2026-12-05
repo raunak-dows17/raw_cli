@@ -56,6 +56,17 @@ export async function updateGenerated(root: string, files: string[]): Promise<Ge
   return writeGenerated(root, { ...existing, ...hashes });
 }
 
+/** Forget files that were deleted by a remove or upgrade plan. */
+export async function removeGenerated(root: string, files: string[]): Promise<GeneratedManifest> {
+  const existing = Object.fromEntries(
+    Object.entries((await readGenerated(root))?.files ?? {}).filter(
+      ([relative]) => !relative.startsWith(".raw/"),
+    ),
+  );
+  for (const relative of files) delete existing[relative];
+  return writeGenerated(root, existing);
+}
+
 export async function requireManifest(root: string): Promise<ProjectManifest> {
   const manifest = await readManifest(root);
   if (!manifest) {

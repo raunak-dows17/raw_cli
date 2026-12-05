@@ -24,3 +24,23 @@ export function envExample(existing: string, keys: string[]): string {
   }
   return result;
 }
+
+export function removeEnvKeys(existing: string, keys: string[]): string {
+  const remove = new Set(keys);
+  const lines = existing.split(/\r?\n/);
+  const kept = lines.filter((line) => {
+    const match = line.match(/^\s*([A-Z0-9_]+)\s*=/);
+    return !match || !remove.has(match[1] as string);
+  });
+  return kept.join("\n").replace(/\n+$/, "\n");
+}
+
+export function removeEnvSchemaKeys(existing: string, keys: string[]): string {
+  const remove = new Set(keys);
+  const lines = existing.split(/\r?\n/);
+  const kept = lines.filter((line) => {
+    const match = line.match(/^\s*([A-Z0-9_]+)\s*:/);
+    return !match || !remove.has(match[1] as string);
+  });
+  return kept.join("\n").replace(/\n+$/, "\n");
+}

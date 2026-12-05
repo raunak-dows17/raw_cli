@@ -1,6 +1,7 @@
 import type { Blueprint } from "../../domain/blueprint.js";
 import type { CapabilityId } from "../../domain/capabilities.js";
 import { ProjectBuilder } from "../builder.js";
+import { databaseFiles, databasePackage } from "../database/index.js";
 import {
   addCommonBackendPackage,
   type BackendContext,
@@ -28,6 +29,11 @@ export function buildBackend(input: BackendTemplateInput): {
 
   builder.addFiles(commonBackendFiles(context));
   addCommonBackendPackage(builder, context);
+
+  if (context.prisma || context.drizzle) {
+    builder.addFiles(databaseFiles({ name: input.name, blueprint: input.blueprint }));
+    builder.addPackage(databasePackage({ name: input.name, blueprint: input.blueprint }));
+  }
 
   switch (input.blueprint.apiStack) {
     case "fastify":

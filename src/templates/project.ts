@@ -47,6 +47,7 @@ export function buildProject(input: BuildProjectInput): {
     ".editorconfig": editorconfig(),
     ".gitignore": gitignore(),
     ".nvmrc": "22\n",
+    "biome.json": biomeConfig(),
     "README.md": multi ? monorepoReadme(name, input) : singleReadme(name, input),
   });
 
@@ -204,6 +205,18 @@ trim_trailing_whitespace = true
 [*.md]
 trim_trailing_whitespace = false
 `;
+}
+
+function biomeConfig(): string {
+  return `${JSON.stringify(
+    {
+      formatter: { enabled: false },
+      assist: { actions: { source: { organizeImports: "off" } } },
+      files: { includes: ["**", "!**/.raw", "!**/dist", "!**/node_modules"] },
+    },
+    null,
+    2,
+  )}\n`;
 }
 
 function gitignore(): string {

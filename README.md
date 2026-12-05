@@ -80,6 +80,10 @@ files are never overwritten unless you pass `--force`.
 
 **Databases:** PostgreSQL, MongoDB, SQLite, none
 
+**ORMs:** RawLib (default), Prisma, Drizzle
+
+**Languages:** TypeScript, JavaScript
+
 **Package managers:** npm, pnpm, yarn, bun
 
 Run `raw list` for the live list of presets, stacks, and capabilities.
@@ -102,6 +106,8 @@ raw init
 | `--api <stack>`         | Backend stack for fullstack and monorepo presets  |
 | `--web <stack>`         | Frontend stack for fullstack and monorepo presets |
 | `--db <database>`       | `postgres`, `mongo`, `sqlite`, `none`             |
+| `--orm <orm>`           | `rawlib`, `prisma`, `drizzle`, `none`             |
+| `--language <language>` | `ts` (default) or `js`                            |
 | `--auth <provider>`     | `rawlib` or `none`                                |
 | `--ui <kit>`            | `tailwind`, `shadcn`, `none`                      |
 | `--pm <manager>`        | `npm`, `pnpm`, `yarn`, `bun`                      |
@@ -122,9 +128,32 @@ raw generate resource post --fields "title:string, body:text, published:boolean:
 raw g resource comment --fields "body:text"
 ```
 
-Capabilities: `rawlib`, `auth`, `rawly`, `uploads`, `docker`, `ci`, `tests`.
-Dependencies are resolved automatically, so `raw add auth` also installs `rawlib`
-and `rawly`.
+Capabilities: `rawlib`, `prisma`, `drizzle`, `auth`, `rawly`, `uploads`, `docker`,
+`ci`, `tests`. Dependencies are resolved automatically, so `raw add auth` also
+installs `rawlib` and `rawly`. Adding `prisma` or `drizzle` also switches the
+manifest ORM so generated resources use it.
+
+`raw remove` reverses capability wiring: routes and NestJS modules are
+unmounted, environment keys and dependencies are removed, the capability files
+are deleted, and dependent capabilities are removed with a warning. Use
+`--dry-run` to review the plan first.
+
+Data layer choices:
+
+- **RawLib** is the default. No schema generation is required.
+- **Prisma** scaffolds `prisma/schema.prisma`, a client, and database scripts.
+  `raw generate resource` appends the model to the schema.
+- **Drizzle** scaffolds `drizzle.config.ts`, a typed schema, and a client.
+  `raw generate resource` appends the table to the schema.
+
+```bash
+raw create shop --db postgres --orm prisma
+raw create notes --db sqlite --orm drizzle --language js
+```
+
+JavaScript projects use the same templates rendered without type syntax. NestJS
+and Angular require TypeScript and are rejected with a clear error for
+`--language js`.
 
 Field syntax:
 
@@ -144,7 +173,8 @@ raw doctor --fix      # apply safe fixes
 raw diff              # files edited or missing since generation
 raw inspect           # blueprint, capabilities, layers, and routes
 raw verify            # lint, typecheck, test, build
-raw upgrade           # compare template version with the installed CLI
+raw upgrade           # re-render generated files from the current templates
+raw upgrade --check   # report files that differ without writing them
 raw migrate           # migrate a v1 raunak project
 raw list              # presets, stacks, capabilities
 raw info              # environment and detected project details
@@ -161,8 +191,10 @@ raw context --budget 8000 --format md
 raw mcp
 ```
 
-- `raw ai` turns common requests into a plan. Free-form requests report that a
-  provider is required instead of guessing.
+- `raw ai` turns common requests into a plan. When `RAW_AI_API_KEY` (or
+  `OPENAI_API_KEY`) is set, free-form requests are sent to an OpenAI-compatible
+  endpoint; set `RAW_AI_BASE_URL` and `RAW_AI_MODEL` to use another provider.
+  Without a key, it stays deterministic and reports that a provider is required.
 - `raw g rules` writes `AGENTS.md`, `CLAUDE.md`, Cursor rules, and Copilot
   instructions from the project manifest.
 - `raw context` builds a compact Markdown or JSON context for an LLM.

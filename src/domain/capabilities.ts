@@ -1,6 +1,15 @@
 import type { Blueprint } from "./blueprint.js";
 
-export type CapabilityId = "rawlib" | "auth" | "rawly" | "uploads" | "docker" | "ci" | "tests";
+export type CapabilityId =
+  | "rawlib"
+  | "prisma"
+  | "drizzle"
+  | "auth"
+  | "rawly"
+  | "uploads"
+  | "docker"
+  | "ci"
+  | "tests";
 
 export type Capability = {
   id: CapabilityId;
@@ -14,7 +23,19 @@ export const CAPABILITIES: Capability[] = [
     id: "rawlib",
     description: "RawLib data layer with the selected database adapter",
     requires: [],
-    defaultFor: (blueprint) => blueprint.database !== "none",
+    defaultFor: (blueprint) => blueprint.database !== "none" && blueprint.orm === "rawlib",
+  },
+  {
+    id: "prisma",
+    description: "Prisma schema, client, and database scripts",
+    requires: [],
+    defaultFor: (blueprint) => blueprint.database !== "none" && blueprint.orm === "prisma",
+  },
+  {
+    id: "drizzle",
+    description: "Drizzle schema, client, and migration scripts",
+    requires: [],
+    defaultFor: (blueprint) => blueprint.database !== "none" && blueprint.orm === "drizzle",
   },
   {
     id: "auth",
@@ -98,12 +119,16 @@ export function resolveCapabilities(
     }
   }
 
-  if (blueprint.database === "none" && selected.has("rawlib")) {
-    warnings.push("rawlib was requested but the blueprint has no database; skipping rawlib");
-    selected.delete("rawlib");
-    selected.delete("auth");
-    selected.delete("rawly");
-    selected.delete("uploads");
+  if (blueprint.database === "none") {
+    const removed = ["rawlib", "prisma", "drizzle", "auth", "rawly", "uploads"].filter((id) =>
+      selected.has(id as CapabilityId),
+    );
+    if (removed.length > 0) {
+      warnings.push(
+        `Database-backed capabilities were skipped because the blueprint has no database: ${removed.join(", ")}`,
+      );
+    }
+    for (const id of removed) selected.delete(id as CapabilityId);
   }
 
   return { capabilities: [...selected].sort(), warnings };

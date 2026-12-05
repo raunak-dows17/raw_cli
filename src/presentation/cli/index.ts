@@ -2,7 +2,7 @@ import path from "node:path";
 import { confirm, intro, isCancel, outro, select, text } from "@clack/prompts";
 import { Command } from "commander";
 import { planAddCapabilities } from "../../application/add-capability.js";
-import { parseAiRequest } from "../../application/ai.js";
+import { parseAiRequestSmart } from "../../application/ai.js";
 import { buildContext } from "../../application/context.js";
 import { planCreateProject } from "../../application/create-project.js";
 import { diffProject } from "../../application/diff.js";
@@ -13,6 +13,7 @@ import { inspectProject } from "../../application/inspect.js";
 import { planMigrate } from "../../application/migrate.js";
 import { planRemoveCapabilities } from "../../application/remove-capability.js";
 import { buildRules, type RulesTarget } from "../../application/rules.js";
+import { planUpgradeProject } from "../../application/upgrade.js";
 import { verifyProject } from "../../application/verify.js";
 import {
   BACKEND_STACKS,
@@ -20,6 +21,7 @@ import {
   describeBlueprint,
   FRONTEND_STACKS,
   normalizeBlueprint,
+  ORMS,
   PACKAGE_MANAGERS,
   PRESETS,
   type Preset,
@@ -31,8 +33,8 @@ import type { Plan } from "../../domain/plan.js";
 import { applyPlan, isEmptyDirectory } from "../../infrastructure/files.js";
 import {
   readManifest,
+  removeGenerated,
   updateGenerated,
-  writeManifest,
 } from "../../infrastructure/manifest-store.js";
 import {
   bullet,
@@ -86,6 +88,8 @@ function registerCreate(program: Command): void {
     .option("--api <stack>", `Backend stack: ${BACKEND_STACKS.join(", ")}`)
     .option("--web <stack>", `Frontend stack: ${FRONTEND_STACKS.join(", ")}`)
     .option("--db <database>", `Database: ${DATABASES.join(", ")}`)
+    .option("--orm <orm>", `ORM: ${ORMS.join(", ")}`)
+    .option("--language <language>", "Source language: ts or js", "ts")
     .option("--auth <provider>", "Auth: rawlib, none")
     .option("--ui <kit>", "UI kit: tailwind, shadcn, none")
     .option("--pm <manager>", `Package manager: ${PACKAGE_MANAGERS.join(", ")}`)
@@ -145,8 +149,10 @@ async function handleCreate(
     apiStack: opts.api as never,
     webStack: opts.web as never,
     database: opts.db as never,
+    orm: opts.orm as never,
     auth: opts.auth as never,
     ui: opts.ui as never,
+    language: opts.language as never,
     packageManager: opts.pm as never,
   });
 
@@ -465,34 +471,44 @@ function registerLifecycle(program: Command): void {
 
   program
     .command("upgrade")
-    .description("Check the project template version")
-    .option("--check", "Only report the current version")
+    .description("Re-render generated files from the current templates")
+    .option("--check", "Only report whether the project is outdated")
     .action(async (_options, command: Command) => {
       const opts = command.optsWithGlobals();
-      const manifest = await readManifest(process.cwd());
-      if (!manifest) throw new Error("No Raw project found. Run `raw init` first.");
-      const outdated = manifest.templateVersion !== VERSION;
+      const result = await planUpgradeProject({ directory: process.cwd(), version: VERSION });
+
       if (opts.json) {
         console.log(
-          JSON.stringify({ current: manifest.templateVersion, latest: VERSION, outdated }, null, 2),
+          JSON.stringify(
+            {
+              current: (await readManifest(process.cwd()))?.templateVersion,
+              latest: VERSION,
+              outdated: result.outdated,
+              changed: result.changed,
+              warnings: result.warnings,
+            },
+            null,
+            2,
+          ),
         );
         return;
       }
-      info(`Project template: ${manifest.templateVersion}`);
+
       info(`Raw CLI: ${VERSION}`);
-      if (!outdated) {
-        success("Template is up to date");
+      if (!result.outdated && result.changed.length === 0) {
+        success("Project is up to date");
         return;
       }
-      warn("A newer template is available");
-      if (opts.check) return;
-      if (opts.dryRun) {
-        bullet("Would update .raw/project.json templateVersion");
+      if (result.outdated) warn("Project template version is outdated");
+      if (opts.check) {
+        for (const file of result.changed) bullet(file);
         return;
       }
-      await writeManifest(process.cwd(), { ...manifest, templateVersion: VERSION });
-      success("Manifest template version updated");
-      bullet("Run `raw doctor` and `raw diff` to review generated files");
+
+      await runPlan(result.plan, opts, { showDiff: Boolean(opts.dryRun) });
+      if (opts.dryRun) return;
+      success("Upgrade plan applied");
+      bullet("Run `raw doctor` and `npm test` to confirm the upgrade");
     });
 
   program
@@ -567,7 +583,7 @@ function registerAi(program: Command): void {
     .action(async (request: string[], _options, command: Command) => {
       const opts = command.optsWithGlobals();
       const textRequest = request.join(" ");
-      const intent = parseAiRequest(textRequest);
+      const intent = await parseAiRequestSmart(textRequest);
       info(intent.reason);
 
       if (intent.kind === "explain") {
@@ -618,6 +634,7 @@ async function runPlan(
     }
     const result = await applyPlan(plan, { force: Boolean(opts.force) });
     if (result.written.length > 0) await updateGenerated(plan.root, result.written);
+    if (result.deleted.length > 0) await removeGenerated(plan.root, result.deleted);
     console.log(JSON.stringify({ plan, result }, null, 2));
     if (result.conflicts.length > 0) process.exitCode = 1;
     return;
@@ -637,6 +654,7 @@ async function runPlan(
 
   const result = await applyPlan(plan, { force: Boolean(opts.force) });
   if (result.written.length > 0) await updateGenerated(plan.root, result.written);
+  if (result.deleted.length > 0) await removeGenerated(plan.root, result.deleted);
 
   if (result.written.length > 0) success(`${result.written.length} file(s) written`);
   if (result.deleted.length > 0) success(`${result.deleted.length} file(s) deleted`);

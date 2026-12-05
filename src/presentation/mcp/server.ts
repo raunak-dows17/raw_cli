@@ -17,7 +17,7 @@ import { CAPABILITIES, resolveCapabilities } from "../../domain/capabilities.js"
 import { parseFields } from "../../domain/fields.js";
 import type { Plan } from "../../domain/plan.js";
 import { applyPlan } from "../../infrastructure/files.js";
-import { updateGenerated } from "../../infrastructure/manifest-store.js";
+import { removeGenerated, updateGenerated } from "../../infrastructure/manifest-store.js";
 import { VERSION } from "../../version.js";
 
 type JsonRpcRequest = {
@@ -211,6 +211,7 @@ async function dispatch(request: JsonRpcRequest, cwd: string): Promise<unknown> 
       const plan = args.plan as Plan;
       const result = await applyPlan(plan, { force: true });
       await updateGenerated(plan.root, result.written);
+      if (result.deleted.length > 0) await removeGenerated(plan.root, result.deleted);
       return textResult(result);
     }
     case "raw_doctor":

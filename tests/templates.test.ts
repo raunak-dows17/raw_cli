@@ -127,4 +127,52 @@ describe("buildResource", () => {
       ]),
     );
   });
+
+  it("generates Prisma repositories and a schema model", () => {
+    const blueprint = normalizeBlueprint({
+      preset: "api",
+      apiStack: "fastify",
+      database: "postgres",
+      orm: "prisma",
+    });
+    const result = buildResource({
+      name: "post",
+      fields: parseFields("title:string, published:boolean, publishedAt:date:optional"),
+      blueprint,
+      capabilities: ["prisma"],
+    });
+
+    expect(result.files["src/infrastructure/repositories/prisma-post-repository.ts"]).toContain(
+      "PrismaPostRepository",
+    );
+    expect(result.schema?.path).toBe("prisma/schema.prisma");
+    expect(result.schema?.content).toContain("model Post");
+    expect(result.schema?.content).toContain("publishedAt DateTime?");
+    const route = result.files["src/http/routes/posts.ts"];
+    expect(route).toContain("PrismaPostRepository");
+    expect(route).toContain("prisma");
+  });
+
+  it("generates Drizzle repositories, tables, and date input mapping", () => {
+    const blueprint = normalizeBlueprint({
+      preset: "api",
+      apiStack: "hono",
+      database: "sqlite",
+      orm: "drizzle",
+    });
+    const result = buildResource({
+      name: "widget",
+      fields: parseFields("name:string, released:date:optional"),
+      blueprint,
+      capabilities: ["drizzle"],
+    });
+
+    const repository = result.files["src/infrastructure/repositories/drizzle-widget-repository.ts"];
+    expect(repository).toContain("DrizzleWidgetRepository");
+    expect(repository).toContain("toRecordInput");
+    expect(repository).toContain("new Date(input.released)");
+    expect(result.schema?.path).toBe("src/infrastructure/schema.ts");
+    expect(result.schema?.content).toContain('sqliteTable("widgets"');
+    expect(result.schema?.importLine).toContain("drizzle-orm/sqlite-core");
+  });
 });

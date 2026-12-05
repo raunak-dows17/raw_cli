@@ -2,6 +2,42 @@
 
 All notable changes to `raw_cli` are documented here.
 
+## 2.1.0
+
+### Added
+
+- Optional Prisma and Drizzle scaffolding via `--orm prisma` / `--orm drizzle`.
+  Prisma generates `prisma/schema.prisma`, a client, and database scripts;
+  Drizzle generates a typed schema, config, and client for PostgreSQL or SQLite.
+- `raw generate resource` appends Prisma models and Drizzle tables to the schema
+  and emits ORM-specific repositories for every backend stack.
+- JavaScript output via `--language js`. Templates are compiled with the
+  TypeScript compiler so JS projects use `.js` / `.jsx` files, node scripts, and
+  no `tsc` build step. NestJS and Angular remain TypeScript-only.
+- `raw add prisma`, `raw add drizzle`, and `raw add rawlib` switch the manifest
+  ORM so subsequently generated resources use the selected data layer.
+- Optional OpenAI-compatible provider for `raw ai` via `RAW_AI_API_KEY` /
+  `OPENAI_API_KEY`, with `RAW_AI_BASE_URL` and `RAW_AI_MODEL` overrides.
+- `scaffold-matrix` script and CI step that scaffolds all 16 backend, frontend,
+  monorepo, ORM, and JavaScript combinations without installing dependencies.
+
+### Changed
+
+- `raw remove` now reverses capability wiring end to end: it deletes capability
+  files, unmounts routes and NestJS modules, removes auth middleware and env
+  keys, prunes dependencies, and removes dependent capabilities with a warning.
+  Removed files are also dropped from `.raw/generated.json`.
+- `raw upgrade` re-renders generated files from the current templates and reports
+  them with `--check`, instead of only bumping `templateVersion`. It restores
+  missing generated files and adds new template files, but never overwrites
+  user-owned files such as `package.json`, `.env`, schemas, or patched wiring.
+- `raw add` and `raw remove` accept both space-separated and comma-separated
+  capability names.
+- Generated projects include a `biome.json` that matches the template style, so
+  `raw verify` passes lint on fresh projects. Biome formatting of `.raw` metadata
+  is ignored.
+- Prisma and Drizzle resources support `date`/`json` fields with input mapping.
+
 ## 2.0.1
 
 ### Added

@@ -1,6 +1,6 @@
 {
   "name": "raw_cli",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "The project compiler for the Raw ecosystem: scaffold, extend, and maintain clean-architecture apps.",
   "type": "module",
   "bin": {
@@ -29,6 +29,7 @@
     "format": "biome format --write .",
     "check": "biome check .",
     "smoke": "npm run build && node scripts/smoke.mjs",
+    "matrix": "npm run build && node scripts/scaffold-matrix.mjs",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run test && npm run build"
   },
   "keywords": [
@@ -64,6 +65,7 @@
     "fs-extra": "^11.3.0",
     "jsonc-parser": "^3.3.1",
     "picocolors": "^1.1.1",
+    "typescript": "^6.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -72,7 +74,6 @@
     "@types/node": "^26.0.0",
     "tsup": "^8.5.0",
     "tsx": "^4.20.6",
-    "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   },
   "allowScripts": {

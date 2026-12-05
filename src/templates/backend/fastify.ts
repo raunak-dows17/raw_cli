@@ -79,8 +79,7 @@ try {
 async function shutdown(signal: string): Promise<void> {
   console.log(\`[${ctx.name}] \${signal} received, shutting down\`);
   await app.close();
-  ${ctx.rawlib ? "await db.close();" : ""}
-  process.exit(0);
+${ctx.rawlib ? "  await db.close();\n" : ""}  process.exit(0);
 }
 
 process.on("SIGTERM", () => void shutdown("SIGTERM"));

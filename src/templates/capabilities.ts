@@ -15,6 +15,7 @@ import {
   nestUploadsModule,
 } from "./backend/nest.js";
 import type { PackageFragment } from "./builder.js";
+import { databaseFiles, databasePackage } from "./database/index.js";
 
 export type CapabilityPlan = {
   files: Record<string, string>;
@@ -35,6 +36,10 @@ export function buildCapability(id: string, manifest: ProjectManifest): Capabili
       return uploadsCapability(manifest);
     case "rawlib":
       return rawlibCapability(manifest);
+    case "prisma":
+      return ormCapability(manifest, "prisma");
+    case "drizzle":
+      return ormCapability(manifest, "drizzle");
     case "auth":
       return authCapability(manifest);
     case "rawly":
@@ -368,6 +373,42 @@ export const db: RawQl = createRawQl({
     env,
     warnings: [],
   };
+}
+
+function ormCapability(manifest: ProjectManifest, orm: "prisma" | "drizzle"): CapabilityPlan {
+  if (manifest.blueprint.database === "none") {
+    return {
+      files: {},
+      package: {},
+      env: {},
+      warnings: [
+        `${orm} needs a database. Create the project with --db postgres, mongo, or sqlite.`,
+      ],
+    };
+  }
+  if (orm === "drizzle" && manifest.blueprint.database === "mongo") {
+    return {
+      files: {},
+      package: {},
+      env: {},
+      warnings: ["Drizzle does not support MongoDB. Use Prisma or RawLib instead."],
+    };
+  }
+
+  const blueprint = { ...manifest.blueprint, orm };
+  return {
+    files: databaseFiles({ name: manifest.name, blueprint }),
+    package: databasePackage({ name: manifest.name, blueprint }),
+    env: { DATABASE_URL: databaseUrl(manifest) },
+    warnings: [],
+  };
+}
+
+function databaseUrl(manifest: ProjectManifest): string {
+  const safe = manifest.name.replace(/[^a-zA-Z0-9_]/g, "_");
+  if (manifest.blueprint.database === "mongo") return `mongodb://127.0.0.1:27017/${safe}`;
+  if (manifest.blueprint.database === "sqlite") return `file:./.data/${safe}.db`;
+  return `postgres://postgres:postgres@127.0.0.1:5432/${safe}`;
 }
 
 function authCapability(manifest: ProjectManifest): CapabilityPlan {

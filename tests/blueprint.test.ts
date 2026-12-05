@@ -26,6 +26,12 @@ describe("blueprint", () => {
     });
   });
 
+  it("rejects unknown languages", () => {
+    expect(() => normalizeBlueprint({ preset: "api", language: "rust" as never })).toThrow(
+      /Unknown language/,
+    );
+  });
+
   it("builds a fullstack preset from explicit stacks", () => {
     const blueprint = normalizeBlueprint({
       preset: "fullstack",

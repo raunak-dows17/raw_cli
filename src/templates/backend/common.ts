@@ -10,6 +10,8 @@ export type BackendContext = {
   auth: boolean;
   rawly: boolean;
   rawlib: boolean;
+  prisma: boolean;
+  drizzle: boolean;
   uploads: boolean;
   tests: boolean;
   docker: boolean;
@@ -30,6 +32,8 @@ export function backendContext(input: {
     auth: capabilities.has("auth"),
     rawly: capabilities.has("rawly"),
     rawlib: capabilities.has("rawlib"),
+    prisma: capabilities.has("prisma"),
+    drizzle: capabilities.has("drizzle"),
     uploads: capabilities.has("uploads"),
     tests: capabilities.has("tests"),
     docker: capabilities.has("docker"),
@@ -41,8 +45,9 @@ export function backendContext(input: {
 export function commonBackendFiles(ctx: BackendContext): Record<string, string> {
   const database = ctx.blueprint.database;
   const envLines = ["NODE_ENV=development", "PORT=4000", "WEB_ORIGIN=http://localhost:3000"];
+  const hasDatabaseLayer = ctx.rawlib || ctx.prisma || ctx.drizzle;
 
-  if (ctx.rawlib) {
+  if (hasDatabaseLayer) {
     envLines.push(`DATABASE_URL=${databaseUrl(database, ctx.name)}`);
     if (database === "postgres") envLines.push("DATABASE_POOL_MAX=10");
     if (database === "mongo") envLines.push(`DATABASE_NAME=${ctx.name.replace(/-/g, "_")}`);
@@ -87,8 +92,8 @@ export function addCommonBackendPackage(builder: ProjectBuilder, ctx: BackendCon
     dependencies: {
       zod: "^4.6.7",
       ...(ctx.rawlib ? { raw_lib: "^2.2.4" } : {}),
-      ...(ctx.blueprint.database === "postgres" ? { pg: "^8.16.0" } : {}),
-      ...(ctx.blueprint.database === "mongo" ? { mongodb: "^7.0.0" } : {}),
+      ...(ctx.rawlib && ctx.blueprint.database === "postgres" ? { pg: "^8.16.0" } : {}),
+      ...(ctx.rawlib && ctx.blueprint.database === "mongo" ? { mongodb: "^7.0.0" } : {}),
     },
     devDependencies: {
       "@types/node": "^26.0.0",
@@ -167,7 +172,7 @@ function envFile(ctx: BackendContext): string {
     "  PORT: z.coerce.number().int().min(1).max(65_535).default(4000),",
     '  WEB_ORIGIN: z.string().default("http://localhost:3000"),',
   ];
-  if (ctx.rawlib) {
+  if (ctx.rawlib || ctx.prisma || ctx.drizzle) {
     lines.push(
       `  DATABASE_URL: z.string().default("${databaseUrl(ctx.blueprint.database, ctx.name)}"),`,
     );
@@ -197,7 +202,10 @@ function errorsFile(): string {
   }
 }
 
-export function toErrorResponse(error: unknown): { status: number; body: { error: { code: string; message: string } } } {
+export function toErrorResponse(error: unknown): {
+  status: number;
+  body: { error: { code: string; message: string } };
+} {
   if (error instanceof AppError) {
     return { status: error.status, body: { error: { code: error.code, message: error.message } } };
   }
@@ -229,7 +237,12 @@ function middlewareFile(ctx: BackendContext): string {
     '  next(new AppError(404, "NOT_FOUND", "Route not found"));',
     "}",
     "",
-    "export function errorHandler(error: unknown, _req: Request, res: Response, _next: NextFunction): void {",
+    "export function errorHandler(",
+    "  error: unknown,",
+    "  _req: Request,",
+    "  res: Response,",
+    "  _next: NextFunction,",
+    "): void {",
     "  const response = toErrorResponse(error);",
     "  res.status(response.status).json(response.body);",
     "}",
@@ -237,7 +250,11 @@ function middlewareFile(ctx: BackendContext): string {
   if (ctx.auth) {
     lines.push(
       "",
-      "export async function authenticate(req: Request, _res: Response, next: NextFunction): Promise<void> {",
+      "export async function authenticate(",
+      "  req: Request,",
+      "  _res: Response,",
+      "  next: NextFunction,",
+      "): Promise<void> {",
       "  const token = req.cookies?.raw_at as string | undefined;",
       '  if (!token) return next(new AppError(401, "UNAUTHORIZED", "Sign in to continue"));',
       "  const result = await auth.verify({ accessToken: token });",

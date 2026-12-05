@@ -79,8 +79,7 @@ const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
 async function shutdown(signal: string): Promise<void> {
   console.log(\`[${ctx.name}] \${signal} received, shutting down\`);
   server.close(async () => {
-    ${ctx.rawlib ? "await db.close();" : ""}
-    process.exit(0);
+${ctx.rawlib ? "    await db.close();\n" : ""}    process.exit(0);
   });
   setTimeout(() => process.exit(1), 10_000).unref();
 }
